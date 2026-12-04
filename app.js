@@ -9,6 +9,7 @@ const fatal = m => { document.body.classList.add('auth'); app.innerHTML = `<div 
 window.addEventListener('error', e => fatal(e.message));
 window.addEventListener('unhandledrejection', e => fatal(e.reason?.message || e.reason));
 
+let recovering = /[#&]type=recovery/.test(location.hash), linkErr = /[#&]error(_code)?=/.test(location.hash);
 let sb, me = null, isT = false, tab, chatWith = null, armed = null, chan = null, booting = null;
 const S = {lessons:[], tips:[], agenda:[], students:[], msgs:[], acts:[], videos:[], avail:[], reqs:[], busy:[]};
 let calM = new Date(new Date().getFullYear(), new Date().getMonth(), 1), calSel = new Date().toLocaleDateString('sv'), playing = null;
@@ -40,28 +41,48 @@ else if (!/^https:\/\/[^\/\s]+\.supabase\.(co|in)\/?$/.test(SUPABASE_URL) || SUP
 else { sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY); init(); }
 
 // ---------- Login / cadastro ----------
+// Frases que "passam" pelas linhas do caderno no painel rosa do login
+const DRIFT = ['Good morning', "How's it going?", 'Nice to meet you', 'Take your time', 'Try again', 'Almost there!', 'Well done!', 'Mistakes are welcome', "Let's practice", 'See you next class', 'What do you think?', 'No worries', "I'd like to…", 'Could you repeat that?', 'Keep going', 'Once upon a time'];
+function driftRows() {
+  let h = '';
+  for (let i = 0; i < 32; i++) {
+    if (i % 2) { h += '<div class="dr e"></div>'; continue; }
+    const k = i / 2;
+    const ph = DRIFT.map((_, j) => DRIFT[(j + k * 5) % DRIFT.length]).map((p, j) => j % 5 === 2 ? `<b>${esc(p)}</b>` : esc(p)).join(' · ') + ' · ';
+    h += `<div class="dr" style="--t:${80 + (k * 37) % 70}s;animation-delay:-${(k * 23) % 60}s${k % 2 ? ';animation-direction:reverse' : ''}"><span>${ph}</span><span>${ph}</span></div>`;
+  }
+  return h;
+}
+
 function authView(mode = 'in') {
   document.body.classList.add('auth');
-  const up = mode === 'up';
-  app.innerHTML = `<div class="split"><div class="hero"><div class="brand"><span class="lg">E</span><span>English <em>Lari</em></span></div><div><h1>Inglês de verdade, sem travar na hora de falar.</h1><p>Aulas feitas pro seu ritmo e pro seu dia a dia, com materiais feitos por mim, para você.</p><ul><li>Aulas ao vivo pelo Google Meet</li><li>Lições e dicas organizadas por nível</li><li>Mensagens diretas comigo</li></ul></div><span class="meta" style="color:#f8c6da">Área restrita a alunos e professora</span></div>
-  <div class="formside"><div class="formbox"><h2>${up ? 'Criar conta' : 'Entrar'}</h2><p class="meta" style="margin:0 0 20px">${up ? 'Cadastro para novos alunos.' : 'Acesse com seu e-mail e senha.'}</p>
+  const up = mode === 'up', fg = mode === 'forgot';
+  app.innerHTML = `<div class="split"><div class="hero"><div class="drift" aria-hidden="true">${driftRows()}</div><div class="brand"><span class="lg">E</span><span>Malibu <em>English</em></span></div><div><h1>Um espaço seguro para praticar inglês sem medo de errar.</h1><p>Aulas feitas pro seu ritmo e pro seu dia a dia, com materiais feitos por mim, para você.</p><ul><li>Aulas ao vivo pelo Google Meet</li><li>Lições e dicas organizadas por nível</li><li>Mensagens diretas comigo</li></ul></div><span class="meta" style="color:#f8c6da">Espaço dedicado aos meus alunos.</span></div>
+  <div class="formside"><div class="formbox"><h2>${up ? 'Criar conta' : fg ? 'Recuperar senha' : 'Entrar'}</h2><p class="meta" style="margin:0 0 20px">${up ? 'Cadastro para novos alunos.' : fg ? 'Informe seu e-mail e enviaremos um link para criar uma nova senha.' : 'Acesse com seu e-mail e senha.'}</p>
     ${up ? '<label>Nome</label><input id="au-n" placeholder="Seu nome completo">' : ''}
     <label>E-mail</label><input id="au-e" type="email" placeholder="voce@email.com" autocomplete="email">
-    <label>Senha</label><input id="au-p" type="password" placeholder="Mínimo de 6 caracteres" autocomplete="${up ? 'new-password' : 'current-password'}">
-    <button class="btn" id="au-go">${up ? 'Cadastrar' : 'Entrar'}</button>
+    ${fg ? '' : `<label>Senha</label><input id="au-p" type="password" placeholder="Mínimo de 6 caracteres" autocomplete="${up ? 'new-password' : 'current-password'}">`}
+    <button class="btn" id="au-go">${up ? 'Cadastrar' : fg ? 'Enviar link' : 'Entrar'}</button>
     <p class="meta" id="au-m" style="min-height:20px"></p>
-    <p class="meta">${up ? 'Já tem conta?' : 'Primeiro acesso?'} <button class="link" id="au-sw">${up ? 'Entrar' : 'Criar conta de aluno'}</button></p></div></div></div>`;
-  $('#au-sw').onclick = () => authView(up ? 'in' : 'up');
+    ${!up && !fg ? '<p class="meta" style="margin:0 0 8px"><button class="link" id="au-fg">Esqueci minha senha</button></p>' : ''}
+    <p class="meta">${fg ? 'Lembrou da senha?' : up ? 'Já tem conta?' : 'Primeiro acesso?'} <button class="link" id="au-sw">${fg || up ? 'Entrar' : 'Criar conta de aluno'}</button></p></div></div></div>`;
+  $('#au-sw').onclick = () => authView(fg || up ? 'in' : 'up');
+  if ($('#au-fg')) $('#au-fg').onclick = () => authView('forgot');
   const go = async () => {
-    const email = $('#au-e').value.trim(), password = $('#au-p').value, m = $('#au-m');
-    if (!email || !password) return;
+    const email = $('#au-e').value.trim(), password = $('#au-p')?.value || '', m = $('#au-m');
+    if (!email || (!fg && !password)) return;
     m.textContent = 'Aguarde…';
+    if (fg) {
+      const rr = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname});
+      m.textContent = rr.error ? rr.error.message : 'Se este e-mail estiver cadastrado, você receberá um link para criar uma nova senha.';
+      return;
+    }
     let r;
     if (up) {
       const name = $('#au-n').value.trim();
       if (!name) { m.textContent = 'Informe seu nome.'; return; }
       r = await sb.auth.signUp({email, password, options: {data: {name}}});
-      if (!r.error && !r.data.session) { m.textContent = 'Conta criada! Confirme seu e-mail e depois entre.'; return; }
+      if (!r.error && !r.data.session) { m.textContent = 'Conta criada! Confirme seu e-mail, depois entre. Seu acesso será liberado quando a professora aprovar.'; return; }
     } else r = await sb.auth.signInWithPassword({email, password});
     if (r.error) m.textContent = r.error.message;
   };
@@ -69,21 +90,55 @@ function authView(mode = 'in') {
   app.onkeydown = e => { if (e.key === 'Enter' && e.target.id?.startsWith('au-')) go(); };
 }
 
+function newPassView() {
+  document.body.classList.add('auth');
+  app.innerHTML = `<div class="card" style="max-width:440px;margin:60px auto"><h2>Criar nova senha</h2><p class="meta" style="margin:0 0 16px">Escolha uma nova senha para entrar na plataforma.</p><label>Nova senha</label><input id="np-1" type="password" autocomplete="new-password" placeholder="Mínimo de 6 caracteres"><label>Repita a senha</label><input id="np-2" type="password" autocomplete="new-password"><button class="btn" id="np-go">Salvar senha</button><p class="meta" id="np-m" style="min-height:20px"></p></div>`;
+  const go = async () => {
+    const a = $('#np-1').value, b = $('#np-2').value, m = $('#np-m');
+    if (a.length < 6) { m.textContent = 'A senha precisa ter pelo menos 6 caracteres.'; return; }
+    if (a !== b) { m.textContent = 'As senhas não são iguais.'; return; }
+    m.textContent = 'Salvando…';
+    const r = await sb.auth.updateUser({password: a});
+    if (r.error) { m.textContent = r.error.message; return; }
+    recovering = false; history.replaceState(null, '', location.pathname + location.search);
+    booting = null; boot(r.data.user);
+  };
+  $('#np-go').onclick = go;
+  app.onkeydown = e => { if (e.key === 'Enter' && e.target.id?.startsWith('np-')) go(); };
+}
+
 async function init() {
   sb.auth.onAuthStateChange((ev, session) => setTimeout(() => {
-    if (ev === 'SIGNED_OUT') { me = null; booting = null; if (chan) { sb.removeChannel(chan); chan = null; } authView(); }
-    else if (ev === 'SIGNED_IN' && session) boot(session.user);
+    if (ev === 'PASSWORD_RECOVERY') { recovering = true; newPassView(); }
+    else if (ev === 'SIGNED_OUT') { me = null; booting = null; if (chan) { sb.removeChannel(chan); chan = null; } authView(); }
+    else if (ev === 'SIGNED_IN' && session && !recovering) boot(session.user);
   }, 0));
   const {data} = await sb.auth.getSession();
-  if (data.session) boot(data.session.user); else authView();
+  if (recovering && data.session) newPassView();
+  else {
+    recovering = false;
+    if (data.session) boot(data.session.user);
+    else {
+      authView();
+      if (linkErr) { $('#au-m').textContent = 'Este link expirou ou já foi usado. Peça um novo em "Esqueci minha senha".'; history.replaceState(null, '', location.pathname + location.search); }
+    }
+  }
 }
 $('#out').onclick = () => sb.auth.signOut();
+
+function pendingView(p) {
+  document.body.classList.add('auth');
+  app.innerHTML = `<div class="card" style="max-width:520px;margin:60px auto;text-align:center"><h2>Cadastro em análise</h2><p class="meta">Olá, ${esc(p.name)}! Recebemos seu cadastro e ele está aguardando a aprovação da professora. Assim que for aprovado, você poderá acessar a plataforma.</p><button class="btn" id="pend-re">Verificar novamente</button> <button class="btn ghost" id="pend-out">Sair</button></div>`;
+  $('#pend-re').onclick = () => location.reload();
+  $('#pend-out').onclick = () => sb.auth.signOut();
+}
 
 async function boot(user) {
   if (booting === user.id) return; booting = user.id;
   app.innerHTML = '<div class="card empty">Carregando…</div>';
   const {data: p, error} = await sb.from('profiles').select('*').eq('id', user.id).single();
   if (error || !p) { booting = null; fatal('Não foi possível carregar seu perfil. ' + (error?.message || '')); return; }
+  if (!p.approved) { pendingView(p); return; }
   me = p; isT = p.role === 'teacher';
   document.body.classList.remove('auth');
   $('#who').textContent = p.name; $('#role').textContent = isT ? 'Professora · Admin' : 'Aluno(a)';
@@ -100,7 +155,7 @@ async function load() {
   const [l, t, a, s, ac, vd, av, rq, bz] = await Promise.all([q('lessons'), q('tips'), q('agenda'),
     isT ? sb.from('profiles').select('*').eq('role', 'student').order('name') : Promise.resolve({data: []}),
     q('activities'), Promise.resolve({}), q('availability'), q('requests'), sb.rpc('busy_times', {d1, d2})]);
-  S.lessons = l.data || []; S.tips = t.data || []; S.agenda = a.data || []; S.students = s.data || [];
+  S.lessons = l.data || []; S.tips = t.data || []; S.agenda = a.data || []; S.students = (s.data || []).filter(x => x.approved); S.pending = (s.data || []).filter(x => !x.approved);
   S.acts = ac.data || []; S.avail = av.data || []; S.reqs = rq.data || []; S.busy = bz.data || [];
   if (!isT) S.teacher = ((await sb.rpc('teacher_info')).data || [])[0] || null;
   await loadAvatars();
@@ -120,6 +175,8 @@ const meetBtn = x => /^https:\/\/meet\.google\.com\//.test(x.meet_link || '') ? 
 const aCard = (x, past) => `<div class="card item${past ? ' past' : ''}">${dBlock(x.date)}<div class="grow"><h3>${esc(dLabel(x.date, x.time))}</h3>${x.date === todayS() ? '<span class="tag">Hoje</span>' : ''}${isT ? `<span class="tag">${esc(nameOf(x.student_id))}</span>` : ''}${x.note ? `<div class="meta pre">${esc(x.note)}</div>` : ''}${past ? '' : `<div style="margin-top:8px">${meetBtn(x)}</div>`}</div>${isT ? del('agenda', x.id) : ''}</div>`;
 const upc = () => S.agenda.filter(x => x.date >= todayS()).sort(cmp);
 
+const pendCards = () => '<div class="sec">Cadastros aguardando aprovação</div>' + S.pending.map(x => `<div class="card item"><div class="grow"><h3>${esc(x.name)}</h3><span class="meta">Novo aluno pedindo acesso</span></div><button class="btn sm" data-act="approveStudent" data-id="${x.id}">Aceitar</button> <button class="btn ghost" data-act="rejectStudent" data-id="${x.id}">Recusar</button></div>`).join('');
+
 function home() {
   const h = new Date().getHours(), g = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   const u = upc(), n = u[0], first = esc(me.name.split(' ')[0]);
@@ -127,6 +184,7 @@ function home() {
   const act = n && meetBtn(n) ? meetBtn(n).replace('btn sm', 'btn light') : `<button class="btn light" data-tab="agenda">${isT ? 'Agendar aula' : 'Ver agenda'}</button>`;
   const st = (i, v, l) => `<div class="card st"><span class="si">${ico(i)}</span><div><b>${v}</b><span>${l}</span></div></div>`;
   return `<div class="hero2"><div><span class="eyebrow">${new Date().toLocaleDateString('pt-BR', {weekday:'long', day:'numeric', month:'long'})}</span><h1>${g}, ${first}!</h1><p>${sub}</p></div>${act}</div>
+  ${isT && S.pending?.length ? pendCards() : ''}
   <div class="stats">${isT ? st('users', S.students.length, 'Alunos') : ''}${st('agenda', u.length, 'Próximas aulas')}${st('acts', S.acts.length, 'Atividades')}${st('tips', S.tips.length, 'Dicas')}</div>
   <div class="g2"><div><div class="sec">Próximas aulas</div>${u.length ? u.slice(0, 3).map(x => aCard(x)).join('') : empty('agenda', 'Sem aulas por aqui', 'Quando uma aula for agendada, ela aparece neste painel.')}</div>
   <div><div class="sec">${isT ? 'Solicitações de reposição' : 'Atividades recentes'}</div>${homeSide()}</div></div>`;
@@ -199,6 +257,12 @@ function update() {
 // ---------- Ações ----------
 async function act(a, rid) {
   const v = id => ($(id)?.value || '').trim();
+  if (a === 'approveStudent' || a === 'rejectStudent') {
+    if (a === 'rejectStudent' && !confirm('Recusar e remover este cadastro?')) return;
+    const r0 = await sb.rpc(a === 'approveStudent' ? 'approve_student' : 'reject_student', {p_id: rid});
+    if (r0.error) return alert('Erro: ' + r0.error.message);
+    await load(); return;
+  }
   if (await act2(a, rid, v)) return;
   let r;
   if (a === 'addAgenda') {
@@ -320,9 +384,11 @@ const upload = (bucket, path, file, onp) => new Promise(async (res, rej) => {
 
 // ---------- reposição (o aluno propõe; a professora aceita ou sugere outro horário) ----------
 const ST = {pending: ['Aguardando', 'var(--gold)'], suggested: ['Nova sugestão', 'var(--blue)'], approved: ['Confirmada', 'var(--green)'], declined: ['Recusada', 'var(--pink)']};
+// Reposição confirmada cujo horário ainda não passou, mas a aula já não está na agenda = cancelada (some da lista)
+const reqStatus = x => x.status === 'approved' && x.date >= todayS() && !S.agenda.some(a => a.student_id === x.student_id && a.date === x.date && hm(a.time) === hm(x.time)) ? 'canceled' : x.status;
 const whenL = (d, t) => `${WD[new Date(d + 'T12:00').getDay()]}, ${fdate(d)} · ${hm(t)}`;
 const reqCard = x => {
-  const s = ST[x.status] || ST.pending, ag = S.agenda.find(a => a.id === x.agenda_id), sg = x.status === 'suggested';
+  const s = ST[reqStatus(x)] || ST.pending, ag = S.agenda.find(a => a.id === x.agenda_id), sg = x.status === 'suggested';
   const btns = isT && x.status === 'pending'
     ? (sugFor === x.id
       ? `<div class="row" style="margin-top:12px"><div><label>Data sugerida</label><input type="date" id="sg-d" min="${todayS()}"></div><div><label>Horário</label><input type="time" id="sg-t"></div></div><div class="acts"><button class="btn sm" data-act="sendSug" data-id="${x.id}">Enviar sugestão</button><button class="btn ghost" data-act="sugClose">Cancelar</button></div>`
@@ -331,14 +397,15 @@ const reqCard = x => {
   return `<div class="card"><div class="top"><div><h3>${whenL(x.date, x.time)}</h3><span class="tag lv" style="--c:${s[1]}">${s[0]}</span>${isT ? `<span class="tag">${esc(nameOf(x.student_id))}</span>` : ''}</div>${!isT && x.status === 'pending' ? del('requests', x.id) : ''}</div>${ag ? `<div class="meta">Repor a aula de ${fdate(ag.date)} · ${hm(ag.time)}</div>` : ''}${x.note ? `<div class="meta pre">${esc(x.note)}</div>` : ''}${sg ? `<div class="meta" style="margin-top:6px"><b>${isT ? 'Você sugeriu' : 'A professora sugeriu'}:</b> ${whenL(x.sug_date, x.sug_time)}</div>` : ''}${btns}</div>`;
 };
 function renderResched(L) {
-  const f = s => S.reqs.filter(x => s.includes(x.status));
+  const f = s => S.reqs.filter(x => s.includes(reqStatus(x)));
   const sec = (t, l) => l.length ? `<div class="sec">${t}</div>` + l.map(reqCard).join('') : '';
   if (isT) {
     L.innerHTML = (f(['pending']).length ? sec('Aguardando sua resposta', f(['pending'])) : '<div class="sec">Aguardando sua resposta</div>' + empty('resched', 'Nenhuma solicitação', 'Os pedidos de reposição dos alunos aparecem aqui.')) + sec('Sugestões enviadas', f(['suggested'])) + sec('Anteriores', f(['approved', 'declined']).slice(0, 8));
   } else {
     const mine = S.agenda.filter(x => x.date >= ymd(new Date(Date.now() - 30 * 864e5))).sort(cmp);
     setOpts('#q-a', '<option value="">Sem aula específica</option>' + mine.map(x => `<option value="${x.id}">${fdate(x.date)} · ${hm(x.time)}</option>`).join(''));
-    L.innerHTML = S.reqs.length ? sec('Minhas solicitações', S.reqs) : empty('resched', 'Nenhuma solicitação', 'Quando você pedir uma reposição, ela aparece aqui.');
+    const vis = S.reqs.filter(x => reqStatus(x) !== 'canceled');
+    L.innerHTML = vis.length ? sec('Minhas solicitações', vis) : empty('resched', 'Nenhuma solicitação', 'Quando você pedir uma reposição, ela aparece aqui.');
   }
 }
 function homeSide() {
